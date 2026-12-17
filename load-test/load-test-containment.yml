@@ -1,13 +1,8 @@
-# CONTAINMENT test. Arrival rate chosen to stay BELOW inference capacity,
-# so the queue stays near zero and individual failures are visible cleanly.
+# CONTAINMENT test (our submitted spec), GPU deploy (2 x g5.xlarge, NVIDIA A10G, 14 slots for anonymous callers).
 #
-# Measured on Fargate (4 vCPU, 4 slots, Qwen3.5-2B Q4_K_M, 200-token answers):
-#   aggregate 31 tokens/s, 25.8 s per request at full load
-#   max sustainable rate = 4 slots / 25.8 s = 0.155 requests/s
-#
-# 10 arrivals over 120 s = 0.083 requests/s, about half of capacity.
-# Little's Law: 0.083/s x 16-26 s = about 1.3-2.2 slots busy out of 4.
-# Recalibrate with scripts/measure_throughput.py if the deployment changes.
+# Capacity 6.1 requests/s (see load-test-ta-gpu-collapse.yml).
+# 480 arrivals over 240 s = 2 requests/s, about a third of capacity.
+# Little's Law: 2/s x about 1-2.3 s = 2-5 slots busy out of 14.
 #
 # Run: artillery run --target http://$ALB_DNS load-test/load-test-containment.yml
 config:
@@ -17,7 +12,7 @@ config:
   phases:
     - name: "containment"
       duration: 240
-      arrivalCount: 12
+      arrivalCount: 480
   payload:
     path: "prompts.csv"
     fields:
