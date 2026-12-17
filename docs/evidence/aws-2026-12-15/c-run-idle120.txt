@@ -1,0 +1,4 @@
+non-stream #1: status=200 after 31.7s
+non-stream #2: status=200 after 31.5s
+stream     #1: status=200 first_byte=0.9s total=40.3s final_event=done
+stream     #2: status=200 first_byte=0.9s total=40.6s final_event=done

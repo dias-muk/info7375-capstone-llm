@@ -1,0 +1,34 @@
+# COLLAPSE test for the TAs, GPU deploy (2 x g5.xlarge, NVIDIA A10G, 8 slots each, 14 for anonymous callers).
+#
+# measure_throughput.py --slots 14 on 2026-12-17: 2.3 s per 200-token request at full load,
+#   max sustainable rate = 14 / 2.3 = 6.1 requests/s.
+# 1200 arrivals over 60 s = 20 requests/s, about 3x capacity.
+# Expected: requests above capacity get a fast 429 with Retry-After, 0 x 5xx.
+#
+# Run: artillery run --target http://$ALB_DNS load-test/load-test-ta-gpu-collapse.yml
+config:
+  target: "http://localhost:8000"
+  http:
+    timeout: 180          # Artillery default is 10s: far too short for an LLM
+  phases:
+    - name: "collapse"
+      duration: 60
+      arrivalCount: 1200
+  payload:
+    path: "prompts.csv"
+    fields:
+      - "prompt"
+    order: sequence
+    skipHeader: true
+scenarios:
+  - name: "chat"
+    flow:
+      - post:
+          url: "/v1/chat"
+          json:
+            messages:
+              - role: "user"
+                content: "{{ prompt }}"
+            max_tokens: 200
+            stream: false
+            user_id: "artillery"

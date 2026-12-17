@@ -1,0 +1,8 @@
+start 1797362002
+non-stream #1: status=504 after 15.2s
+non-stream #2: status=504 after 15.1s
+stream     #1: status=200 first_byte=0.9s total=40.4s final_event=done
+stream     #2: status=200 first_byte=0.9s total=40.4s final_event=done
+gateway log: 499 stream False output_tokens 182 total_ms 15014.0
+gateway log: 499 stream False output_tokens 191 total_ms 15017.2
+gateway log: 200 stream True output_tokens 512 total_ms 40329.8

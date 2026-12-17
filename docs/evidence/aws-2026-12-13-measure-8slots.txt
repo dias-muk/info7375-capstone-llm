@@ -1,0 +1,34 @@
+Target: http://LlmSer-Publi-udRSSa2JNElO-929777032.us-east-1.elb.amazonaws.com  slots: 8  max_tokens: 200
+
+Warming up (first request may include model page-in)...
+Phase 1 - one request at a time:
+  requests ok / failed      : 3 / 0
+  output tokens (median)    : 200
+  TTFT ms (median)          : 190
+  tokens/s per request (med): 12.7
+  seconds per request (med) : 15.9
+
+Phase 2 - 8 requests at once (all slots busy):
+  requests ok / failed      : 8 / 0
+  output tokens (median)    : 200
+  TTFT ms (median)          : 902
+  tokens/s per request (med): 7.3
+  seconds per request (med) : 31.9
+
+Aggregate tokens/s at full load : 36.8
+Single-slot tokens/s            : 12.7
+Scaling efficiency              : 36% of perfect (8 slots x single)
+
+Little's Law with YOUR numbers (seconds per request at full load = 31.9s):
+  max sustainable arrival rate with 8 slots: 0.25 requests/s
+      arrivals/s    slots needed
+            0.10             3.2
+            0.25             8.0
+            0.50            16.0
+            1.00            31.9
+            2.00            63.9
+            5.00           159.7
+
+Caveat: 'slots needed' assumes each slot keeps the full-load speed.
+Adding slots on the same vCPUs makes every request slower, so the
+real number is higher. Re-run with a different inference_slots to see.

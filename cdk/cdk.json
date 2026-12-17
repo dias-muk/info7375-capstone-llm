@@ -1,0 +1,11 @@
+{
+  "app": "python3 app.py",
+  "context": {
+    "model_bucket": "info7375-models-985481814233",
+    "model_key": "models/Qwen3.5-2B-Q4_K_M.gguf",
+    "inference_gpu": "true",
+    "inference_slots": "8",
+    "inference_ctx": "32768",
+    "anon_tokens_per_min": "150000"
+  }
+}

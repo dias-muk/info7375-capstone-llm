@@ -1,0 +1,33 @@
+# CONTAINMENT test for the TAs, GPU deploy (2 x g5.xlarge, NVIDIA A10G, 14 slots for anonymous callers).
+#
+# Capacity 6.1 requests/s (see load-test-ta-gpu-collapse.yml).
+# 480 arrivals over 240 s = 2 requests/s, about a third of capacity.
+# Little's Law: 2/s x about 1-2.3 s = 2-5 slots busy out of 14.
+#
+# Run: artillery run --target http://$ALB_DNS load-test/load-test-ta-gpu-containment.yml
+config:
+  target: "http://localhost:8000"
+  http:
+    timeout: 180
+  phases:
+    - name: "containment"
+      duration: 240
+      arrivalCount: 480
+  payload:
+    path: "prompts.csv"
+    fields:
+      - "prompt"
+    order: sequence
+    skipHeader: true
+scenarios:
+  - name: "chat"
+    flow:
+      - post:
+          url: "/v1/chat"
+          json:
+            messages:
+              - role: "user"
+                content: "{{ prompt }}"
+            max_tokens: 200
+            stream: false
+            user_id: "artillery"

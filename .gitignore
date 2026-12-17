@@ -1,0 +1,11 @@
+# model weights are large and live in S3 (see models/README.txt)
+*.gguf
+# stack outputs of one deployment (regenerate after each deploy)
+info7375.env
+# build and tool output
+cdk.out/
+__pycache__/
+.pytest_cache/
+.venv/
+node_modules/
+.DS_Store

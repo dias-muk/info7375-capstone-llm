@@ -1,0 +1,38 @@
+# COLLAPSE test. Arrival rate chosen to EXCEED inference capacity.
+#
+# Measured on Fargate (4 vCPU, 4 slots, Qwen3.5-2B Q4_K_M, 200-token answers):
+#   max sustainable rate = 4 slots / 25.8 s = 0.155 requests/s
+#
+# 30 arrivals over 60 s = 0.5 requests/s, about 3x capacity.
+# Little's Law: 0.5/s x 25.8 s = about 13 slots needed, only 4 exist.
+# In 60 s the server completes about 9 requests; about 21 are left queued
+# when Artillery stops sending, and the backlog takes about 2-3 minutes to
+# drain. Wait until /debug/slots shows all slots idle before the next run.
+#
+# Run: artillery run --target http://$ALB_DNS load-test/load-test.yml
+config:
+  target: "http://localhost:8000"
+  http:
+    timeout: 180          # Artillery default is 10s: far too short for an LLM
+  phases:
+    - name: "collapse"
+      duration: 60
+      arrivalCount: 30
+  payload:
+    path: "prompts.csv"
+    fields:
+      - "prompt"
+    order: sequence
+    skipHeader: true
+scenarios:
+  - name: "chat"
+    flow:
+      - post:
+          url: "/v1/chat"
+          json:
+            messages:
+              - role: "user"
+                content: "{{ prompt }}"
+            max_tokens: 200
+            stream: false
+            user_id: "artillery"

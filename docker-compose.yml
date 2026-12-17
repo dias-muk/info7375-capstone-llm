@@ -1,0 +1,72 @@
+# Local development.
+#
+# DEFAULT (recommended on Apple Silicon): run llama-server natively with Metal,
+# and only the gateway in Docker:
+#   brew install llama.cpp
+#   llama-server --model models/<FILE>.gguf --port 8080 --parallel 4 \
+#     --ctx-size 8192 --metrics --jinja
+#   docker compose up --build
+#
+# FULL (everything in Docker, emulated amd64 on a Mac: VERY slow, use only to
+# check that the containers start):
+#   docker compose --profile full up --build
+#   (then set INFERENCE_URL=http://inference:8080 for the gateway)
+services:
+  gateway:
+    build: ./services/gateway
+    ports:
+      - "8000:8000"
+    environment:
+      INFERENCE_URL: "http://host.docker.internal:8080"
+      INFERENCE_READ_TIMEOUT_S: "60"
+      SAFETY_MODE: "strict"           # off | input | input_output (class) | strict
+      SECRET_IN_PROMPT: "false"       # "true" only to replay Break Scenario D
+      ENABLE_THINKING: "false"
+      EMIT_METRICS: "false"
+      EXPOSE_DEBUG: "true"
+      ADMIN_API_KEY: "local-admin"    # /debug/slots and /debug/config need X-Admin-Key
+      INFERENCE_SLOTS_TOTAL: "4"      # must match llama-server --parallel
+      ADMISSION_QUEUE: "0"            # requests allowed to wait for a slot
+      CTX_PER_SLOT: "2048"            # --ctx-size / --parallel
+      MAX_TOKENS_CAP: "512"
+      REQUEST_DEADLINE_S: "110"
+      # Level 2: token budget in Redis, API keys and conversations in DynamoDB Local
+      REDIS_HOST: "redis"
+      API_KEYS_TABLE: "llm-api-keys"
+      CONVERSATIONS_TABLE: "llm-conversations"
+      DYNAMODB_ENDPOINT: "http://dynamodb:8000"
+      LOCAL_CREATE_TABLES: "true"     # local only; on AWS the CDK stack owns the tables
+      AWS_REGION: "us-east-1"
+      AWS_ACCESS_KEY_ID: "local"      # DynamoDB Local accepts any credentials
+      AWS_SECRET_ACCESS_KEY: "local"
+      BUDGET_TOKENS_PER_MIN: "3000"
+      ANON_TOKENS_PER_MIN: "8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - redis
+      - dynamodb
+
+  redis:                              # W6: the shared counter store
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  dynamodb:                           # W6 compose used DynamoDB Local the same way
+    image: amazon/dynamodb-local
+    command: "-jar DynamoDBLocal.jar -inMemory"
+    ports:
+      - "8008:8000"
+
+  inference:
+    profiles: ["full"]
+    build: ./services/inference
+    ports:
+      - "8080:8080"
+    environment:
+      MODEL_PATH: "/models/model.gguf"   # rename or change to your file
+      LLAMA_PARALLEL: "2"
+      LLAMA_CTX: "4096"
+      LLAMA_THREADS: "4"
+    volumes:
+      - ./models:/models:ro
