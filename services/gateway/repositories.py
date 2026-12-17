@@ -14,9 +14,12 @@ for every other request (W4 Scenario B, W5 async hint).
                           Two concurrent requests for the same turn: the second
                           loses the conditional put and gets 409 before any
                           compute is spent (W11 primary key as race arbiter).
+  MemoryRepository        cross-chat memory: one item per keyed user in the same
+                          table, read at the start of each request.
 """
 import asyncio
 import hashlib
+import json
 import os
 import secrets
 import time
@@ -179,6 +182,50 @@ class ConversationRepository:
             await asyncio.to_thread(self._abort, self.pk(user_id, conversation_id), turn)
         except ClientError:
             pass  # already completed or gone: nothing to compensate
+
+
+class MemoryRepository:
+    """Cross-chat memory: what a keyed user told the assistant in earlier chats.
+
+    One item per user in the conversations table, pk = '<user>#!memory', turn = 0.
+    A conversation id may hold only letters, digits and '-', so no conversation's
+    pk can ever equal it. Read-modify-write without a version check: two parallel
+    requests that both teach a new fact can drop one of them (last write wins),
+    which is acceptable for convenience data. TTL keeps it at most ttl_days after
+    the last change; DELETE /v1/memory removes it at once."""
+
+    def __init__(self, table_name: str, client=None, ttl_days: int = 30):
+        self.table = table_name
+        self.client = client or dynamodb_client()
+        self.ttl_s = int(ttl_days * 86400)
+
+    @staticmethod
+    def key(user_id: str) -> dict:
+        return {"pk": {"S": "{}#!memory".format(user_id)}, "turn": {"N": "0"}}
+
+    def _get(self, user_id: str) -> dict:
+        item = self.client.get_item(TableName=self.table, Key=self.key(user_id),
+                                    ConsistentRead=True).get("Item")
+        return json.loads(item["facts"]["S"]) if item else {}
+
+    async def load(self, user_id: str) -> dict:
+        return await asyncio.to_thread(self._get, user_id)
+
+    def _put(self, user_id: str, memory: dict) -> None:
+        now = int(time.time())
+        item = dict(self.key(user_id))
+        item.update({"facts": {"S": json.dumps(memory, ensure_ascii=False)},
+                     "updated_at": {"N": str(now)}, "ttl": {"N": str(now + self.ttl_s)}})
+        self.client.put_item(TableName=self.table, Item=item)
+
+    async def save(self, user_id: str, memory: dict) -> None:
+        await asyncio.to_thread(self._put, user_id, memory)
+
+    def _delete(self, user_id: str) -> None:
+        self.client.delete_item(TableName=self.table, Key=self.key(user_id))
+
+    async def forget(self, user_id: str) -> None:
+        await asyncio.to_thread(self._delete, user_id)
 
 
 def ensure_local_tables(client, api_keys_table: str, conversations_table: str) -> None:

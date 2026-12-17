@@ -51,13 +51,18 @@ from policies import (
     Gatekeeper,
     Identity,
     StreamGuard,
+    MEMORY_LABELS,
     TokenBudget,
+    extract_facts,
     make_safety_filter,
+    memory_prompt,
+    merge_memory,
 )
 from repositories import (
     ApiKeyRepository,
     ConversationConflict,
     ConversationRepository,
+    MemoryRepository,
     dynamodb_client,
     ensure_local_tables,
 )
@@ -102,6 +107,10 @@ ANON_TOKENS_PER_MIN = int(os.environ.get("ANON_TOKENS_PER_MIN", "8000"))
 BUDGET_WINDOW_S = int(os.environ.get("BUDGET_WINDOW_S", "60"))
 HISTORY_TURNS = int(os.environ.get("HISTORY_TURNS", "20"))
 CONVERSATION_TTL_DAYS = int(os.environ.get("CONVERSATION_TTL_DAYS", "7"))
+# Cross-chat memory for keyed users (stored in the conversations table)
+MEMORY_ENABLED = os.environ.get("MEMORY_ENABLED", "true").lower() == "true"
+MEMORY_TTL_DAYS = int(os.environ.get("MEMORY_TTL_DAYS", "30"))
+MEMORY_MAX_NOTES = int(os.environ.get("MEMORY_MAX_NOTES", "10"))
 KEYED_RESERVED_SLOTS = int(os.environ.get("KEYED_RESERVED_SLOTS", "2"))   # slots anonymous callers cannot take
 IDEMPOTENCY_TTL_S = int(os.environ.get("IDEMPOTENCY_TTL_S", "3600"))
 
@@ -220,6 +229,8 @@ api_keys = ApiKeyRepository(API_KEYS_TABLE, _ddb) if API_KEYS_TABLE else None
 conversations = (ConversationRepository(CONVERSATIONS_TABLE, CONVERSATION_TTL_DAYS, _ddb,
                                         pending_stale_s=REQUEST_DEADLINE_S + 60)
                  if CONVERSATIONS_TABLE else None)
+memories = (MemoryRepository(CONVERSATIONS_TABLE, _ddb, MEMORY_TTL_DAYS)
+            if CONVERSATIONS_TABLE and MEMORY_ENABLED else None)
 safety = make_safety_filter(SAFETY_MODE, SAFETY_SECRET)
 admission = AdmissionController(ADMISSION_LIMIT, slots_total=INFERENCE_SLOTS_TOTAL,
                                 reserved_for_keys=KEYED_RESERVED_SLOTS // GATEWAY_COUNT)
@@ -311,7 +322,7 @@ app = FastAPI(title="INFO7375 LLM Gateway", lifespan=lifespan)
 # request that raises still gets a log line.
 # ----------------------------------------------------------------------------
 _RID_OK = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-_QUIET_PATHS = {"/health", "/livez", "/v1/limits", "/v1/usage", "/debug/metrics"}  # health checks and UI polls
+_QUIET_PATHS = {"/health", "/livez", "/v1/limits", "/v1/usage", "/v1/memory", "/debug/metrics"}  # health checks and UI polls
 
 
 class RequestContextMiddleware:
@@ -391,10 +402,10 @@ def error_response(status: int, error: str, detail: str, headers: Optional[dict]
 # ----------------------------------------------------------------------------
 # Core: stream from llama-server
 # ----------------------------------------------------------------------------
-async def count_prompt_tokens(messages: List[dict]) -> int:
+async def count_prompt_tokens(messages: List[dict], system: str = SYSTEM_PROMPT) -> int:
     """Exact count from llama-server's own tokenizer (W12L2 Appendix B, option 2).
     Called only when the cheap upper bound says the prompt might not fit."""
-    text = SYSTEM_PROMPT + "\n" + "\n".join(str(m.get("content", "")) for m in messages)
+    text = system + "\n" + "\n".join(str(m.get("content", "")) for m in messages)
     resp = await client.post(INFERENCE_URL + "/tokenize", json={"content": text}, timeout=10.0)
     resp.raise_for_status()
     return len(resp.json()["tokens"])
@@ -408,7 +419,7 @@ async def generate(messages: List[dict], max_tokens: int, stats: dict):
     the task that iterates it closes the upstream connection, and llama-server
     stops generating for a client that is gone."""
     payload = {
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+        "messages": [{"role": "system", "content": stats.get("system_prompt") or SYSTEM_PROMPT}] + messages,
         "max_tokens": max_tokens,
         "stream": True,
         "temperature": 0.7,
@@ -570,6 +581,7 @@ async def limits():
         "budget_tokens_per_min": BUDGET_TOKENS_PER_MIN,
         "anon_tokens_per_min": ANON_TOKENS_PER_MIN,
         "conversations": bool(conversations),
+        "memory": bool(memories),
     }
 
 
@@ -708,6 +720,62 @@ async def abandon(ticket: AdmissionTicket, ctx: dict, stats: dict):
         await finalize(ctx, stats, 499, None)
 
 
+async def save_memory(user_id: str, memory: dict) -> None:
+    """Store a keyed user's memory. A failure is logged and the request goes on:
+    memory is a convenience, never a reason to refuse an answer. Only the kinds of
+    facts are logged, not their values."""
+    try:
+        await memories.save(user_id, memory)
+        log(event="memory_saved", user_id=user_id,
+            facts=sorted(k for k in memory if k != "notes"), notes=len(memory.get("notes", [])))
+    except Exception as exc:  # noqa: BLE001
+        log(event="memory_save_failed", error=type(exc).__name__)
+
+
+async def keyed_identity(request: Request):
+    """(identity, None) for a caller with a valid API key, else (None, error response)."""
+    identity, refusal = await resolve_identity(request)
+    if refusal is not None:
+        return None, refusal
+    if memories is None:
+        return None, error_response(501, "not_enabled", "memory is not configured")
+    if identity.tier != "key":
+        return None, error_response(401, "unauthorized",
+                                    "memory needs an X-Api-Key: the anonymous pool is shared by everyone",
+                                    {"WWW-Authenticate": "ApiKey"})
+    return identity, None
+
+
+@app.get("/v1/memory")
+async def get_memory(request: Request):
+    """What this user's next chats will be told about them (and can be forgotten)."""
+    identity, refusal = await keyed_identity(request)
+    if refusal is not None:
+        return refusal
+    try:
+        memory = await memories.load(identity.user_id)
+    except Exception as exc:  # noqa: BLE001
+        log(event="memory_load_failed", error=type(exc).__name__)
+        return error_response(503, "unavailable", "memory store unavailable")
+    facts = [{"kind": k, "label": label, "value": memory[k]} for k, label in MEMORY_LABELS.items() if memory.get(k)]
+    return JSONResponse({"user_id": identity.user_id, "facts": facts, "notes": memory.get("notes", [])},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/v1/memory")
+async def forget_memory(request: Request):
+    identity, refusal = await keyed_identity(request)
+    if refusal is not None:
+        return refusal
+    try:
+        await memories.forget(identity.user_id)
+    except Exception as exc:  # noqa: BLE001
+        log(event="memory_forget_failed", error=type(exc).__name__)
+        return error_response(503, "unavailable", "memory store unavailable")
+    log(event="memory_forgotten", user_id=identity.user_id)
+    return JSONResponse({"forgotten": True}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/v1/usage")
 async def usage(request: Request):
     """What this caller has used: the current budget window and today's totals
@@ -766,10 +834,21 @@ async def chat(req: ChatRequest, request: Request):
         conv = {"id": req.conversation_id, "turn": turn, "user_text": new_messages[0]["content"]}
 
     # 2. Gatekeeper: bounds first, exact token count only when it matters
-    decision = gatekeeper.check(messages, req.max_tokens, system_chars=len(SYSTEM_PROMPT))
+    # 1c. Cross-chat memory: what this keyed user said about themselves in earlier
+    # chats joins the system prompt. Keyed users only: the anonymous pool is shared
+    # by everyone, so it has no "me" to remember. A store failure only skips memory.
+    memory, system_prompt = {}, SYSTEM_PROMPT
+    if memories is not None and identity.tier == "key":
+        try:
+            memory = await memories.load(identity.user_id)
+        except Exception as exc:  # noqa: BLE001
+            log(event="memory_load_failed", error=type(exc).__name__)
+        system_prompt = SYSTEM_PROMPT + memory_prompt(memory)
+
+    decision = gatekeeper.check(messages, req.max_tokens, system_chars=len(system_prompt))
     if decision.error_status is None and decision.needs_exact_count:
         try:
-            prompt_tokens = await count_prompt_tokens(messages)
+            prompt_tokens = await count_prompt_tokens(messages, system_prompt)
         except (httpx.HTTPError, KeyError, ValueError) as exc:
             log(event="tokenize_failed", error=type(exc).__name__)
             return error_response(503, "upstream", "could not size the prompt")
@@ -812,7 +891,7 @@ async def chat(req: ChatRequest, request: Request):
     ticket = AdmissionTicket(admission, time.time, identity.tier)
 
     # 4b. Per-user token budget: reserve prompt estimate + max_tokens now
-    prompt_chars = sum(len(str(m.get("content", ""))) for m in messages) + len(SYSTEM_PROMPT)
+    prompt_chars = sum(len(str(m.get("content", ""))) for m in messages) + len(system_prompt)
     amount = TokenBudget.estimate(prompt_chars, decision.max_tokens)
     policy = '"tokens";q={};w={}'.format(identity.tokens_per_min, BUDGET_WINDOW_S)
     if amount > identity.tokens_per_min:
@@ -856,8 +935,17 @@ async def chat(req: ChatRequest, request: Request):
             log(event="conversation_begin_failed", error=type(exc).__name__)
             return error_response(503, "unavailable", "conversation store unavailable")
 
+    # Facts in the new message are saved in the background for this user's next chats.
+    if memories is not None and identity.tier == "key" and new_messages and new_messages[-1]["role"] == "user":
+        found = extract_facts(new_messages[-1]["content"])
+        if found:
+            updated = merge_memory(memory, found, MEMORY_MAX_NOTES)
+            if updated != memory:
+                await save_memory(identity.user_id, updated)
+
     stats = {
         "start": time.time(),
+        "system_prompt": system_prompt,
         "ttft_ms": None,
         "output_tokens": 0,
         "thinking_tokens": 0,
