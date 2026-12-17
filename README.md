@@ -7,9 +7,9 @@ standing through the TA load test. Built on the W12 capstone repo, using only W1
 
 | Where | What |
 |---|---|
-| `services/gateway/` | FastAPI gateway: admission control, reserved slots, gatekeeper, deadline and cancel, safety filter, API keys, token budget (Redis), conversations (DynamoDB), Idempotency-Key, `/v1/usage`, chat UI at `GET /` (sidebar with history search, live capacity panel, token budget ring, Break A to D buttons, light and dark theme; `static/classic.html` keeps the earlier page) |
+| `services/gateway/` | FastAPI gateway: admission control, reserved slots, gatekeeper, deadline and cancel, safety filter, API keys, token budget (Redis), conversations (DynamoDB), Idempotency-Key, `/v1/usage`, cross-chat memory for API-key users (`/v1/memory`), chat UI at `GET /` (sidebar with history search, live capacity panel, token budget ring, Break A to D buttons, light and dark theme; `static/classic.html` keeps the earlier page) |
 | `cdk/stack.py` | One CDK stack: VPC, two ALBs (internal one uses least outstanding requests), ECS services with circuit breaker, ElastiCache Redis, DynamoDB, Secrets Manager, 5 alarms + SNS, dashboard; GPU option on ECS Managed Instances |
-| `cdk/tests/`, `services/gateway/tests/` | 31 CDK assertion tests (with sabotage cases) and 89 gateway tests |
+| `cdk/tests/`, `services/gateway/tests/` | 31 CDK assertion tests (with sabotage cases) and 110 gateway tests |
 | `load-test/` | `load-test.yml` (collapse: 1200 in 60 s) and `load-test-containment.yml` (480 in 240 s) hold our submitted GPU specs; `load-test-ta-*.yml` are the CPU-deploy specs |
 | `scripts/` | `measure_throughput.py`, `ta_handoff.py` (measures a fresh deploy and writes the TA message and specs), `break_scenarios.py`, `api_keys.py`, `summarize_artillery.py` |
 | `docs/` | `TA-submission.md` (what we sent the TAs), the project plan PDF, and `evidence/` with every measurement and load-test result |
