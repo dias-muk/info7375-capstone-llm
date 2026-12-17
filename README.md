@@ -7,11 +7,11 @@ standing through the TA load test. Built on the W12 capstone repo, using only W1
 
 | Where | What |
 |---|---|
-| `services/gateway/` | FastAPI gateway: admission control, reserved slots, gatekeeper, deadline and cancel, safety filter, API keys, token budget (Redis), conversations (DynamoDB), Idempotency-Key, `/v1/usage`, chat UI at `GET /` |
+| `services/gateway/` | FastAPI gateway: admission control, reserved slots, gatekeeper, deadline and cancel, safety filter, API keys, token budget (Redis), conversations (DynamoDB), Idempotency-Key, `/v1/usage`, chat UI at `GET /` (sidebar with history search, live capacity panel, token budget ring, Break A to D buttons, light and dark theme; `static/classic.html` keeps the earlier page) |
 | `cdk/stack.py` | One CDK stack: VPC, two ALBs (internal one uses least outstanding requests), ECS services with circuit breaker, ElastiCache Redis, DynamoDB, Secrets Manager, 5 alarms + SNS, dashboard; GPU option on ECS Managed Instances |
 | `cdk/tests/`, `services/gateway/tests/` | 31 CDK assertion tests (with sabotage cases) and 89 gateway tests |
 | `load-test/` | `load-test.yml` (collapse: 1200 in 60 s) and `load-test-containment.yml` (480 in 240 s) hold our submitted GPU specs; `load-test-ta-*.yml` are the CPU-deploy specs |
-| `scripts/` | `measure_throughput.py`, `break_scenarios.py`, `api_keys.py`, `summarize_artillery.py` |
+| `scripts/` | `measure_throughput.py`, `ta_handoff.py` (measures a fresh deploy and writes the TA message and specs), `break_scenarios.py`, `api_keys.py`, `summarize_artillery.py` |
 | `docs/` | `TA-submission.md` (what we sent the TAs), the project plan PDF, and `evidence/` with every measurement and load-test result |
 
 ### Deploy
@@ -28,6 +28,8 @@ the model (`model_bucket`); change it to your own bucket in another account. CPU
 ```bash
 cdk deploy -c inference_gpu=false -c inference_slots=4 -c inference_ctx=16384 -c anon_tokens_per_min=8000
 ```
+
+The public ALB is named `design-claude` (override with `-c public_alb_name=...`), so the URL reads `http://design-claude-<id>.us-east-1.elb.amazonaws.com`. After a deploy, `python3 scripts/ta_handoff.py --outputs cdk/outputs.json --hardware "GPU (2 x g5.xlarge, NVIDIA A10G)"` measures it and prints the message for the TAs (deploy with `cdk deploy --outputs-file outputs.json`).
 
 Switching between two GPU instance types needs a CPU deploy in between: the account's G-instance quota (8 vCPU)
 fits only two hosts at a time.

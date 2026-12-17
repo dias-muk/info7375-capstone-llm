@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capstone LLM</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1f1e1b; --muted: #6b6a64; --line: #e3e1da;
+    --accent: #c96442; --accent-soft: #f6e5dd; --ok: #2f7d4f; --ok-soft: #e3f1e8;
+    --warn: #a16207; --warn-soft: #fbf0d9; --bad: #b42318; --bad-soft: #fbe4e1;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header .tag { font-size: 12px; color: var(--muted); }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); }
+  .chip.warn { background: var(--warn-soft); color: var(--warn); }
+  .chip.bad { background: var(--bad-soft); color: var(--bad); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; padding: 20px 24px; max-width: 1280px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .chat { display: flex; flex-direction: column; height: calc(100vh - 110px); min-height: 520px; }
+  .settings { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .settings input[type=password], .settings input[type=text] { font: 13px var(--mono); padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; width: 220px; }
+  .settings label { display: flex; align-items: center; gap: 6px; }
+  button { font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  #log { flex: 1; overflow-y: auto; padding: 18px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 82%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; background: var(--accent-soft); }
+  .msg.assistant { align-self: flex-start; background: #f3f2ee; }
+  .msg.error { align-self: center; background: var(--bad-soft); color: var(--bad); font-size: 13px; max-width: 95%; }
+  .msg.notice { align-self: center; background: var(--warn-soft); color: var(--warn); font-size: 13px; max-width: 95%; }
+  .msg code { font: 13px var(--mono); background: #e9e7e0; padding: 0 4px; border-radius: 4px; }
+  .meta { display: block; margin-top: 6px; font: 11.5px var(--mono); color: var(--muted); white-space: normal; }
+  .empty { margin: auto; text-align: center; color: var(--muted); max-width: 440px; }
+  form.composer { display: flex; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  form.composer textarea { flex: 1; resize: none; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; height: 46px; }
+  aside { display: flex; flex-direction: column; gap: 16px; }
+  aside .card { padding: 14px 16px; }
+  aside h2 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; padding: 3px 0; }
+  .row span:first-child { color: var(--muted); }
+  .row b { font-family: var(--mono); font-weight: 500; white-space: nowrap; text-align: right; }
+  .slots { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 6px 0 10px; }
+  .slot { height: 26px; border-radius: 6px; background: #eeede8; border: 1px solid var(--line); }
+  .slot.busy { background: var(--accent); border-color: var(--accent); }
+  .slot.keyed { background: #2f7d6b; border-color: #2f7d6b; }
+  .slot.reserved { border: 1.5px dashed #2f7d6b; }
+  .hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+  .burst { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; margin-top: 10px; }
+  .cell { height: 34px; border-radius: 6px; background: #eeede8; font: 10.5px var(--mono); display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .cell.wait { background: #e7e5de; animation: pulse 1s infinite; }
+  .cell.s200 { background: var(--ok-soft); color: var(--ok); }
+  .cell.s429 { background: var(--warn-soft); color: var(--warn); }
+  .cell.s5xx { background: var(--bad-soft); color: var(--bad); }
+  @keyframes pulse { 50% { opacity: .55; } }
+  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Capstone LLM</h1>
+  <span class="tag">Qwen3.5-2B on llama-server, behind our gateway</span>
+  <span id="health" class="chip">checking</span>
+</header>
+<main>
+  <section class="card chat">
+    <div class="settings">
+      <label>API key <input id="apiKey" type="password" placeholder="none: anonymous pool" autocomplete="off"></label>
+      <label>max_tokens <input id="maxTokens" type="text" value="256" style="width:64px"></label>
+      <button id="newChat" type="button">New conversation</button>
+      <span id="convInfo"></span>
+    </div>
+    <div id="log"><div class="empty" id="empty">
+      Ask anything. Answers stream token by token.<br>
+      With an API key the server keeps the conversation; without one you share the anonymous budget, like the TAs' load test.
+    </div></div>
+    <form class="composer" id="composer">
+      <textarea id="prompt" placeholder="Message Capstone LLM" required></textarea>
+      <button class="primary" id="send" type="submit">Send</button>
+    </form>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h2>System right now</h2>
+      <div class="row"><span>Requests in flight</span><b id="inflight">-</b></div>
+      <div class="slots" id="slotBar"></div>
+      <div class="row"><span>Decode slots, all inference tasks</span><b id="slotsTotal">-</b></div>
+      <div class="row"><span>Admission limit</span><b id="limit">-</b></div>
+      <div class="row"><span>Anonymous share in use</span><b id="anon">-</b></div>
+      <div class="row"><span>Reserved for API keys</span><b id="reserved">-</b></div>
+      <div class="row"><span>llama-server busy / queued</span><b id="llama">-</b></div>
+      <div class="row"><span>max_tokens ceiling</span><b id="cap">-</b></div>
+      <div class="row"><span>Budget keyed / anon</span><b id="budget">-</b></div>
+      <p class="hint">Polled every 2 s from /v1/limits and /debug/metrics. Orange slots are anonymous requests, green ones keyed requests; dashed slots are reserved for API keys. llama-server numbers come from one inference task per poll.</p>
+    </div>
+    <div class="card">
+      <h2>Your usage</h2>
+      <div class="row"><span>Caller</span><b id="who">-</b></div>
+      <div class="row"><span>This window</span><b id="window">-</b></div>
+      <div class="row"><span>Your budget left</span><b id="remaining">-</b></div>
+      <div class="row"><span>Today (UTC)</span><b id="today">-</b></div>
+      <p class="hint">From /v1/usage: tokens are counted for the prompt and the answer, and unused reservations are refunded.</p>
+    </div>
+    <div class="card">
+      <h2>Overload demo</h2>
+      <div class="row"><span>Burst size</span><b><input id="burstN" type="text" value="20" style="width:44px;font:12px var(--mono);padding:2px 4px;border:1px solid var(--line);border-radius:6px"></b></div>
+      <button id="burstBtn" type="button" style="width:100%;margin-top:6px">Send a burst of short requests</button>
+      <div class="burst" id="burst"></div>
+      <div class="legend"><span><i style="background:var(--ok-soft)"></i>200 answered</span><span><i style="background:var(--warn-soft)"></i>429 refused in ms</span><span><i style="background:var(--bad-soft)"></i>5xx</span></div>
+      <p class="hint" id="burstSummary">Each cell is one request. Requests beyond the free decode slots get an immediate 429 instead of waiting into a timeout.</p>
+    </div>
+  </aside>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { history: [], conversationId: null, busy: false };
+
+$('apiKey').value = localStorage.getItem('dc_api_key') || '';
+$('apiKey').addEventListener('change', () => { localStorage.setItem('dc_api_key', $('apiKey').value.trim()); resetChat(); });
+$('newChat').addEventListener('click', resetChat);
+$('prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); } });
+$('composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
+$('burstBtn').addEventListener('click', burst);
+
+function key() { return $('apiKey').value.trim(); }
+// Model text is escaped first, then **bold** and `code` are turned into tags,
+// so nothing the model writes can become HTML (W7: never trust a claim).
+function render(t) {
+  const esc = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return esc.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+// crypto.randomUUID exists only on HTTPS/localhost; the ALB is plain HTTP, so fall back to getRandomValues
+function uuid() { if (crypto.randomUUID) return crypto.randomUUID(); const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(''); return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20); }
+function newId() { return 'conv-' + uuid().slice(0, 18); }
+
+function resetChat() {
+  state.history = [];
+  state.conversationId = key() ? newId() : null;
+  $('log').innerHTML = '';
+  const empty = document.createElement('div');
+  empty.className = 'empty';
+  empty.textContent = key() ? 'New conversation. The server keeps the history; you only send the new message.'
+                            : 'Anonymous chat. Your browser keeps the history and sends it each time.';
+  $('log').appendChild(empty);
+  $('convInfo').textContent = state.conversationId ? 'conversation ' + state.conversationId : 'stateless';
+}
+
+function bubble(cls, text) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + cls;
+  el.textContent = text;
+  const empty = $('log').querySelector('.empty');
+  if (empty) empty.remove();
+  $('log').appendChild(el);
+  $('log').scrollTop = $('log').scrollHeight;
+  return el;
+}
+
+function meta(el, text) {
+  const m = document.createElement('span');
+  m.className = 'meta';
+  m.textContent = text;
+  el.appendChild(m);
+}
+
+async function explain(resp) {
+  let body = {};
+  try { body = await resp.json(); } catch (e) {}
+  const retry = resp.headers.get('Retry-After');
+  const what = {
+    401: 'Unknown or missing API key.',
+    409: 'Another request is answering this conversation right now.',
+    413: 'Request too large: ',
+    429: body.error === 'rate_limited' ? 'Your token budget for this minute is used up.' : 'All decode slots are busy, so the gateway refused at once instead of queueing into a timeout.',
+  }[resp.status] || ('Error ' + resp.status + '. ');
+  return what + (resp.status === 413 ? (body.detail || '') : '') + (retry ? ' Retry after ' + retry + ' s.' : '');
+}
+
+async function send() {
+  const text = $('prompt').value.trim();
+  if (!text || state.busy) return;
+  state.busy = true; $('send').disabled = true; $('prompt').value = '';
+  bubble('user', text);
+  const messages = state.conversationId ? [{ role: 'user', content: text }]
+                                        : [...state.history, { role: 'user', content: text }];
+  const body = { messages, max_tokens: parseInt($('maxTokens').value, 10) || 256, stream: true, user_id: 'web-ui' };
+  if (state.conversationId) body.conversation_id = state.conversationId;
+  const headers = { 'Content-Type': 'application/json' };
+  if (key()) headers['X-Api-Key'] = key();
+  const started = performance.now();
+  let out = null, answer = '';
+  try {
+    const resp = await fetch('/v1/chat', { method: 'POST', headers, body: JSON.stringify(body) });
+    const left = resp.headers.get('X-RateLimit-Remaining');
+    if (left) $('remaining').textContent = left + ' tokens';
+    if (!resp.ok) { bubble(resp.status === 429 ? 'notice' : 'error', await explain(resp)); return; }
+    const clamped = resp.headers.get('X-Max-Tokens-Clamped');
+    out = bubble('assistant', '');
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '', done = null;
+    while (true) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      buf += decoder.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (!line.startsWith('data: ')) continue;
+        const ev = JSON.parse(line.slice(6));
+        if (ev.type === 'delta') { answer += ev.text; out.innerHTML = render(answer); $('log').scrollTop = $('log').scrollHeight; }
+        else if (ev.type === 'error') { bubble('error', ev.error === 'blocked' ? 'Blocked by the safety filter: ' + ev.reason : 'Error: ' + (ev.detail || ev.error)); }
+        else if (ev.type === 'done') { done = ev; }
+      }
+    }
+    if (done) {
+      meta(out, [
+        done.output_tokens + ' tokens', 'first token ' + Math.round(done.ttft_ms) + ' ms',
+        done.tokens_per_second + ' tok/s', 'total ' + (done.total_ms / 1000).toFixed(1) + ' s',
+        clamped ? 'max_tokens clamped ' + clamped : null,
+        done.turn !== undefined ? 'turn ' + done.turn + (done.saved ? ' saved' : ' not saved') : null,
+      ].filter(Boolean).join('  ·  '));
+      if (!state.conversationId && answer) {
+        state.history.push({ role: 'user', content: text }, { role: 'assistant', content: answer });
+      }
+    }
+  } catch (e) {
+    bubble('error', 'Network error: ' + e.message);
+  } finally {
+    state.busy = false; $('send').disabled = false;
+    if (out && !answer) out.textContent = '(no text)';
+  }
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/v1/limits', { cache: 'no-store' });
+    const d = await r.json();
+    $('health').textContent = 'online'; $('health').className = 'chip';
+    $('inflight').textContent = d.in_flight + ' / ' + d.admission_limit;
+    $('slotsTotal').textContent = d.inference_slots_total;
+    $('limit').textContent = d.admission_limit;
+    $('cap').textContent = d.max_tokens_cap;
+    $('budget').textContent = d.budget_tokens_per_min + ' / ' + d.anon_tokens_per_min + ' per ' + d.budget_window_s + ' s';
+    $('anon').textContent = d.anonymous_in_flight + ' / ' + d.anonymous_limit;
+    $('reserved').textContent = d.keyed_reserved_slots + ' slots';
+    const bar = $('slotBar');
+    if (bar.children.length !== d.admission_limit) {
+      bar.innerHTML = '';
+      bar.style.gridTemplateColumns = 'repeat(' + d.admission_limit + ', 1fr)';
+      for (let i = 0; i < d.admission_limit; i++) { const s = document.createElement('div'); s.className = 'slot'; bar.appendChild(s); }
+    }
+    const keyed = d.in_flight - d.anonymous_in_flight;
+    [...bar.children].forEach((s, i) => {
+      s.className = 'slot';
+      if (i < d.anonymous_in_flight) s.classList.add('busy');
+      else if (i < d.anonymous_in_flight + keyed) s.classList.add('keyed');
+      else if (i >= d.admission_limit - d.keyed_reserved_slots) s.classList.add('reserved');
+    });
+  } catch (e) {
+    $('health').textContent = 'unreachable'; $('health').className = 'chip bad';
+  }
+  try {
+    const t = await (await fetch('/debug/metrics', { cache: 'no-store' })).text();
+    const num = (name) => { const m = t.match(new RegExp('^llamacpp:' + name + '\\s+([0-9.]+)', 'm')); return m ? Math.round(+m[1]) : '-'; };
+    $('llama').textContent = num('requests_processing') + ' / ' + num('requests_deferred');
+  } catch (e) {}
+}
+
+async function burst() {
+  const n = Math.max(1, Math.min(60, parseInt($('burstN').value, 10) || 20));
+  $('burstBtn').disabled = true;
+  const grid = $('burst'); grid.innerHTML = '';
+  const cells = Array.from({ length: n }, (_, i) => { const c = document.createElement('div'); c.className = 'cell wait'; c.textContent = i + 1; grid.appendChild(c); return c; });
+  const prompts = ['Name a planet and one fact about it.', 'Explain a cache in one sentence.', 'What is a load balancer?', 'Give one tip for clear commit messages.'];
+  const counts = { 200: 0, 429: 0, other: 0 };
+  const results = await Promise.all(cells.map(async (cell, i) => {
+    const t0 = performance.now();
+    let status = 0;
+    try {
+      const r = await fetch('/v1/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: prompts[i % prompts.length] }], max_tokens: 60, user_id: 'burst-demo' }) });
+      status = r.status;
+    } catch (e) { status = 0; }
+    const ms = performance.now() - t0;
+    cell.classList.remove('wait');
+    cell.classList.add(status === 200 ? 's200' : status === 429 ? 's429' : 's5xx');
+    cell.textContent = status === 429 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's';
+    cell.title = 'HTTP ' + status + ' in ' + Math.round(ms) + ' ms';
+    if (status === 200) counts[200]++; else if (status === 429) counts[429]++; else counts.other++;
+    return ms;
+  }));
+  $('burstSummary').textContent = counts[200] + ' answered, ' + counts[429] + ' refused with 429, ' + counts.other + ' failed. Slowest: ' + (Math.max(...results) / 1000).toFixed(1) + ' s.';
+  $('burstBtn').disabled = false;
+}
+
+async function pollUsage() {
+  try {
+    const headers = key() ? { 'X-Api-Key': key() } : {};
+    const r = await fetch('/v1/usage', { headers, cache: 'no-store' });
+    if (!r.ok) { $('who').textContent = r.status === 401 ? 'unknown key' : 'error ' + r.status; return; }
+    const u = await r.json();
+    $('who').textContent = u.tier === 'key' ? u.user_id : 'anonymous pool';
+    $('window').textContent = u.window.used + ' / ' + u.window.limit + ', resets ' + u.window.resets_in_s + ' s';
+    $('remaining').textContent = u.window.remaining + ' tokens';
+    $('today').textContent = u.today.tokens + ' tokens in ' + u.today.requests + ' requests';
+  } catch (e) {}
+}
+
+resetChat();
+poll();
+pollUsage();
+setInterval(poll, 2000);
+setInterval(pollUsage, 5000);
+</script>
+</body>
+</html>
