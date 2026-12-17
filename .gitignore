@@ -2,6 +2,7 @@
 *.gguf
 # stack outputs of one deployment (regenerate after each deploy)
 info7375.env
+cdk/outputs.json
 # build and tool output
 cdk.out/
 __pycache__/

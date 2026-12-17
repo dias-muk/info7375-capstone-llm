@@ -495,13 +495,17 @@ class LlmServingStack(Stack):
             "PublicAlb",
             vpc=vpc,
             internet_facing=True,
+            # Readable public URL: design-claude-<id>.<region>.elb.amazonaws.com (max 32 chars, unique per region)
+            load_balancer_name=self.node.try_get_context("public_alb_name") or "design-claude",
             idle_timeout=idle_timeout,
         )
         public_listener = public_alb.add_listener(
             "PublicListener", port=80, protocol=elbv2.ApplicationProtocol.HTTP, open=True
         )
         public_listener.add_targets(
-            "GatewayTargets",
+            # New id with the ALB rename: a target group can sit behind only one ALB, so the
+            # replacement ALB needs a fresh one (reusing it fails with "cannot be associated").
+            "GatewayTargetsDc",
             port=8000,
             protocol=elbv2.ApplicationProtocol.HTTP,
             targets=[gw_service.load_balancer_target(container_name="Gateway", container_port=8000)],
